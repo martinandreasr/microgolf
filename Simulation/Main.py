@@ -1,8 +1,19 @@
 import numpy as np
 from scipy.fft import dstn, idstn
 import matplotlib.pyplot as plt
+import time
+import pygame
 
 #Simulation adaptée de tutoriels par Mr. P Solver: https://www.youtube.com/watch?v=DF1SnjXZcbM https://www.youtube.com/watch?v=kVjg3jbM3Pw
+
+#Initialisation de pygame
+screenx = 512
+screeny = 512
+
+pygame.init()
+screen = pygame.display.set_mode((screenx, screeny))
+pygame.display.set_caption('Jumper Builder')
+clock = pygame.time.Clock()
 
 #initialisation des variables
 N = 256
@@ -18,7 +29,7 @@ V = np.zeros((N, N), dtype = np.float64)
 #génération d'une onde: x0 et y0 les coordonnées du pic gaussien, sigma_x et y les largeurs gaussiennes,
 #kx et ky les quantités de mouvement initiales
 #renommer en gaussian wave je pense
-def initial_wavepacket(X, Y, dx, dy, x0 = 0.35, y0 = 0.5, sigma_x = 0.07, sigma_y = 0.1, kx = 80.0, ky = 0.0):
+def gaussian_wave(X, Y, dx, dy, x0 = 0.35, y0 = 0.5, sigma_x = 0.07, sigma_y = 0.1, kx = 80.0, ky = 0.0):
 
     psi = (np.exp(-(X - x0)**2 / (4 * sigma_x**2)-(Y - y0)**2 / (4 * sigma_y**2)) *
            np.exp(1j * (kx * (X - x0) + ky * (Y - y0))))
@@ -64,9 +75,13 @@ def evolve_density(V, psi0, dx, dy, total_time, fps=30, playback_duration = 15, 
 
     norms[0] = np.sum(np.abs(psi) ** 2)*dx*dy
     density_frames[0,1:-1, 1:-1] = np.abs(psi)**2
+    deltat = 0.0
+
+    maxtheorique = 50
 
     #boucle temporelle
     for frame in range(1, n_frames):
+        do_gamechecks()
         for h in range(substeps_per_frame):
 
             #Demi-évolution sous le potentiel
@@ -84,12 +99,36 @@ def evolve_density(V, psi0, dx, dy, total_time, fps=30, playback_duration = 15, 
             #seconde demi-évolution sous le potentiel
             psi *= potential_phase
 
-        density_frames[frame,1:-1, 1:-1] = np.abs(psi)**2
+        density = np.abs(psi)**2
+        density_frames[frame,1:-1, 1:-1] = density
         norms[frame] = np.sum(np.abs(psi) ** 2)*dx*dy
+        render_simulation(density_frames[frame], maxtheorique)
 
     frametimings = np.linspace(0, total_time, n_frames)
 
     return density_frames, frametimings, norms
+
+def do_gamechecks():
+    for event in pygame.event.get():
+        if event.type == pygame.QUIT:
+            pygame.quit()
+            exit()
+
+def render_simulation(frame, maxx):
+    screen.fill((0, 0, 0))
+
+    #générer les couleurs en fonction de la probabilité
+
+    surf = pygame.surfarray.make_surface(frame)
+    print(np.max(frame.flatten()))
+    bigsurf = pygame.transform.scale(surf, (screenx, screeny))
+    screen.blit(bigsurf, (0, 0))
+    pygame.display.update()
+    ms = clock.tick(30)
+
+def Pack4bytes(c1,c2,c3,c4) :
+    result = c1 << 24 | c2 << 16 | c3 << 8 | c4
+    return result
 
 #test avec un mur vertical
 V.fill(0)
@@ -99,30 +138,11 @@ V_wall = 4000
 
 V[(X >= wall_x) & (X <= wall_x + wall_width)] = V_wall
 
-psi = initial_wavepacket(X, Y, dx, dy)
+psi = gaussian_wave(X, Y, dx, dy)
 
-x0 = 0.35
+x0 = 0.35 #ces paramètres sont utilisés pour calculer la durée de la simulation, pas générer la fonction
 kx = 80.0
 v_particule = np.sin(kx*dx)/dx
-total_time = 2*(wall_x-x0)/v_particule
+total_time = 3*(wall_x-x0)/v_particule
 
 density_frames, times, norms = evolve_density(V, psi, dx, dy, total_time, substeps_per_frame = 8)
-
-#debugging
-import matplotlib.pyplot as plt
-
-fig, axes = plt.subplots(1, 4, figsize=(16, 4))
-
-indices = [0, 100, 225, 449]
-
-for ax, i in zip(axes, indices):
-    ax.imshow(
-        density_frames[i],
-        extent=[0, 1, 0, 1],
-        origin="lower",
-        cmap="inferno"
-    )
-    ax.set_title(f"Image {i}")
-
-plt.tight_layout()
-plt.show()
