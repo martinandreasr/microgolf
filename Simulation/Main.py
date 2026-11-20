@@ -1,6 +1,128 @@
 import numpy as np
-import scipy as sp
+from scipy.fft import dstn, idstn
+import matplotlib.pyplot as plt
 
-#Tutoriel suivi: Mr. P Solver https://www.youtube.com/watch?v=DF1SnjXZcbM&t=300s
+#Simulation adaptée de tutoriels par Mr. P Solver: https://www.youtube.com/watch?v=DF1SnjXZcbM https://www.youtube.com/watch?v=kVjg3jbM3Pw
 
-#test
+#initialisation des variables
+N = 256
+Lx = 1.0
+Ly = 1.0
+x = np.linspace(0, Lx, N)
+y = np.linspace(0, Ly, N)
+dx = x[1] - x[0]
+dy = y[1] - y[0]
+X, Y = np.meshgrid(x, y, indexing = 'xy') #la forme de XY et de V déterminent la forme de la map
+V = np.zeros((N, N), dtype = np.float64)
+
+#génération d'une onde: x0 et y0 les coordonnées du pic gaussien, sigma_x et y les largeurs gaussiennes,
+#kx et ky les quantités de mouvement initiales
+#renommer en gaussian wave je pense
+def initial_wavepacket(X, Y, dx, dy, x0 = 0.35, y0 = 0.5, sigma_x = 0.07, sigma_y = 0.1, kx = 80.0, ky = 0.0):
+
+    psi = (np.exp(-(X - x0)**2 / (4 * sigma_x**2)-(Y - y0)**2 / (4 * sigma_y**2)) *
+           np.exp(1j * (kx * (X - x0) + ky * (Y - y0))))
+
+    psi = psi[1:-1, 1:-1].astype(np.complex128) # retrait des bords de la map: retirer les murs aussi? Certaines zones entières?
+    norm = np.sum(np.abs(psi) ** 2)*dx*dy #renormalisation
+    psi = psi/np.sqrt(norm)
+    return psi
+
+def evolve_density(V, psi0, dx, dy, total_time, fps=30, playback_duration = 15, substeps_per_frame = 8):
+    Ny, Nx = V.shape
+    nx = Nx - 2
+    ny = Ny - 2
+    n_frames = int(fps*playback_duration)
+    frame_dt = total_time/(n_frames-1)
+    dt = frame_dt/substeps_per_frame
+
+    #vérifier:
+    if psi0.shape != (ny, nx):
+        print("Erreur: Psi0 a des dimensions incorrectes")
+    if not np.all(np.isfinite(V)):
+        print("Erreur: V contient des valeurs infinies")
+    if total_time <=0 or substeps_per_frame < 1:
+        print("Erreur: paramètres temporels invalides")
+
+    V_int = V[1:-1, 1:-1] #enlever les bords du potentiel
+
+    # Valeurs propres de l'Énergie cinétique
+    px = np.arange(1, nx+1)
+    py = np.arange(1, ny+1)
+    Tx = 2*np.sin(np.pi*px/(2*(Nx-1)))**2/dx**2
+    Ty = 2*np.sin(np.pi*py/(2*(Ny-1)))**2/dy**2
+    T_eigenvalues = Ty[:,None] + Tx[None,:]
+
+    potential_phase = np.exp(-0.5j*V_int*dt) #phases à appliquer
+    kinetic_phase = np.exp(-1j*T_eigenvalues*dt)
+
+    #initialisation du tableau de densités
+    density_frames = np.zeros((n_frames, Ny, Nx), dtype = np.float32)
+
+    psi = np.array(psi0, dtype = np.complex128, copy = True)
+    norms = np.zeros(n_frames) # vérifier la norme
+
+    norms[0] = np.sum(np.abs(psi) ** 2)*dx*dy
+    density_frames[0,1:-1, 1:-1] = np.abs(psi)**2
+
+    #boucle temporelle
+    for frame in range(1, n_frames):
+        for h in range(substeps_per_frame):
+
+            #Demi-évolution sous le potentiel
+            psi *= potential_phase
+
+            #passage dans la base sinusoïdale
+            psi_k = dstn(psi, type=1, norm = "ortho")
+
+            #évolution cinétique
+            psi_k *= kinetic_phase
+
+            #retour dans l'espace des positions
+            psi = idstn(psi_k, type=1, norm = "ortho")
+
+            #seconde demi-évolution sous le potentiel
+            psi *= potential_phase
+
+        density_frames[frame,1:-1, 1:-1] = np.abs(psi)**2
+        norms[frame] = np.sum(np.abs(psi) ** 2)*dx*dy
+
+    frametimings = np.linspace(0, total_time, n_frames)
+
+    return density_frames, frametimings, norms
+
+#test avec un mur vertical
+V.fill(0)
+wall_x = 0.8
+wall_width = 0.02
+V_wall = 4000
+
+V[(X >= wall_x) & (X <= wall_x + wall_width)] = V_wall
+
+psi = initial_wavepacket(X, Y, dx, dy)
+
+x0 = 0.35
+kx = 80.0
+v_particule = np.sin(kx*dx)/dx
+total_time = 2*(wall_x-x0)/v_particule
+
+density_frames, times, norms = evolve_density(V, psi, dx, dy, total_time, substeps_per_frame = 8)
+
+#debugging
+import matplotlib.pyplot as plt
+
+fig, axes = plt.subplots(1, 4, figsize=(16, 4))
+
+indices = [0, 100, 225, 449]
+
+for ax, i in zip(axes, indices):
+    ax.imshow(
+        density_frames[i],
+        extent=[0, 1, 0, 1],
+        origin="lower",
+        cmap="inferno"
+    )
+    ax.set_title(f"Image {i}")
+
+plt.tight_layout()
+plt.show()
