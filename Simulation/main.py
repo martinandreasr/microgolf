@@ -1,8 +1,9 @@
 import numpy as np
-from scipy.fft import dstn, idstn
-import matplotlib.pyplot as plt
+#from scipy.fft import dstn, idstn
 import time
 import pygame
+import asyncio
+from fonctions import *
 
 #Simulation adaptée de tutoriels par Mr. P Solver: https://www.youtube.com/watch?v=DF1SnjXZcbM https://www.youtube.com/watch?v=kVjg3jbM3Pw
 
@@ -10,7 +11,7 @@ import pygame
 screenx = 512
 screeny = 512
 
-pygame.init()
+pygame.display.init()
 screen = pygame.display.set_mode((screenx, screeny))
 pygame.display.set_caption('Jumper Builder')
 clock = pygame.time.Clock()
@@ -39,7 +40,7 @@ def gaussian_wave(X, Y, dx, dy, x0 = 0.35, y0 = 0.5, sigma_x = 0.07, sigma_y = 0
     psi = psi/np.sqrt(norm)
     return psi
 
-def evolve_density(V, psi0, dx, dy, total_time, fps=30, playback_duration = 15, substeps_per_frame = 8):
+async def evolve_density(V, psi0, dx, dy, total_time, fps=30, playback_duration = 15, substeps_per_frame = 8):
     Ny, Nx = V.shape
     nx = Nx - 2
     ny = Ny - 2
@@ -82,19 +83,20 @@ def evolve_density(V, psi0, dx, dy, total_time, fps=30, playback_duration = 15, 
     #boucle temporelle
     for frame in range(1, n_frames):
         do_gamechecks()
+        bfr = time.time()
         for h in range(substeps_per_frame):
 
             #Demi-évolution sous le potentiel
             psi *= potential_phase
 
             #passage dans la base sinusoïdale
-            psi_k = dstn(psi, type=1, norm = "ortho")
+            psi_k = transform.dstn(psi)
 
             #évolution cinétique
             psi_k *= kinetic_phase
 
             #retour dans l'espace des positions
-            psi = idstn(psi_k, type=1, norm = "ortho")
+            psi = transform.idstn(psi_k)
 
             #seconde demi-évolution sous le potentiel
             psi *= potential_phase
@@ -103,9 +105,12 @@ def evolve_density(V, psi0, dx, dy, total_time, fps=30, playback_duration = 15, 
         density_frames[frame,1:-1, 1:-1] = density
         norms[frame] = np.sum(np.abs(psi) ** 2)*dx*dy
         render_simulation(density_frames[frame], maxtheorique)
+        deltat += time.time()-bfr
+        clock.tick(30)
+        await asyncio.sleep(0)
 
     frametimings = np.linspace(0, total_time, n_frames)
-
+    print(deltat/n_frames)
     return density_frames, frametimings, norms
 
 def do_gamechecks():
@@ -150,11 +155,9 @@ def render_simulation(frame, maxx):
     RGB[:,:,2] = B
 
     surf = pygame.surfarray.make_surface(RGB)
-    print(np.max(frame.flatten()))
     bigsurf = pygame.transform.scale(surf, (screenx, screeny))
     screen.blit(bigsurf, (0, 0))
     pygame.display.update()
-    ms = clock.tick(30)
 
 def Pack4bytes(c1,c2,c3,c4) :
     result = c1 << 24 | c2 << 16 | c3 << 8 | c4
@@ -166,10 +169,9 @@ def create_V(x, y):
 #test avec un mur vertical
 V.fill(0)
 V = create_V(X, Y)
-print(V)
 wall_x = 0.8
 wall_width = 0.02
-V_wall = 80000
+V_wall = 29000
 
 V[(X >= wall_x) & (X <= wall_x + wall_width)] += V_wall
 
@@ -180,4 +182,17 @@ kx = 80.0
 v_particule = np.sin(kx*dx)/dx
 total_time = 6*(wall_x-x0)/v_particule
 
-density_frames, times, norms = evolve_density(V, psi, dx, dy, total_time, substeps_per_frame = 8, playback_duration = 25)
+#initialisation des transformées de Fourier,
+"Modifier en cas de changement de la taille de l'environnement pendant le jeu!!!!!"
+#####
+psi = np.array(psi, dtype=np.complex128, copy=True)
+transform = DST2Numpy(psi.shape)
+
+async def main():
+    while True:
+
+        density_frames, times, norms = await evolve_density(V, psi, dx, dy, total_time, substeps_per_frame = 8, playback_duration = 10)
+
+        await asyncio.sleep(0)
+
+asyncio.run(main())
