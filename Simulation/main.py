@@ -191,7 +191,7 @@ transform = DST2Numpy(psi.shape)
 async def main():
     while True:
 
-        density_frames, times, norms = await evolve_density(V, psi, dx, dy, total_time, substeps_per_frame = 8, playback_duration = 10)
+        density_frames, times, norms = await evolve_density(V, psi, dx, dy, total_time, substeps_per_frame = 4, playback_duration = 10)
 
         await asyncio.sleep(0)
 
