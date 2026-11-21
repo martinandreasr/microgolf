@@ -27,7 +27,7 @@ X, Y = np.meshgrid(x, y, indexing = 'xy') #la forme de XY et de V déterminent l
 V = np.zeros((N, N), dtype = np.float64)
 
 #génération d'une onde: x0 et y0 les coordonnées du pic gaussien, sigma_x et y les largeurs gaussiennes,
-#kx et ky les quantités de mouvement initiales
+#kx et ky les quantités de mouvement initiales, esayer de garder entre 0 et 160
 #renommer en gaussian wave je pense
 def gaussian_wave(X, Y, dx, dy, x0 = 0.35, y0 = 0.5, sigma_x = 0.07, sigma_y = 0.1, kx = 80.0, ky = 0.0):
 
@@ -77,7 +77,7 @@ def evolve_density(V, psi0, dx, dy, total_time, fps=30, playback_duration = 15, 
     density_frames[0,1:-1, 1:-1] = np.abs(psi)**2
     deltat = 0.0
 
-    maxtheorique = 50
+    maxtheorique = 2*np.max(density_frames[0].flatten())
 
     #boucle temporelle
     for frame in range(1, n_frames):
@@ -116,10 +116,25 @@ def do_gamechecks():
 
 def render_simulation(frame, maxx):
     screen.fill((0, 0, 0))
-
+    global V
     #générer les couleurs en fonction de la probabilité
+    a = frame.copy()
+    a[a>maxx] = maxx
+    R = np.zeros_like(a).astype(int)
+    G = (188*np.sqrt(a/maxx)).astype(int)
+    B = (128*np.sqrt(a/maxx)).astype(int)
 
-    surf = pygame.surfarray.make_surface(frame)
+    #ajouter le potentiel
+    vmax = np.max(V.flatten())
+    B += (64*V/vmax).astype(int)
+    R += (16*V/vmax).astype(int)
+
+    RGB = np.zeros((frame.shape[0], frame.shape[1], 3), dtype=np.uint8)
+    RGB[:,:,0] = R
+    RGB[:,:,1] = G
+    RGB[:,:,2] = B
+
+    surf = pygame.surfarray.make_surface(RGB)
     print(np.max(frame.flatten()))
     bigsurf = pygame.transform.scale(surf, (screenx, screeny))
     screen.blit(bigsurf, (0, 0))
@@ -130,19 +145,24 @@ def Pack4bytes(c1,c2,c3,c4) :
     result = c1 << 24 | c2 << 16 | c3 << 8 | c4
     return result
 
+def create_V(x, y):
+    return 50000*(1-x) + 15000*np.abs(y-0.5)
+
 #test avec un mur vertical
 V.fill(0)
+V = create_V(X, Y)
+print(V)
 wall_x = 0.8
 wall_width = 0.02
-V_wall = 4000
+V_wall = 80000
 
-V[(X >= wall_x) & (X <= wall_x + wall_width)] = V_wall
+V[(X >= wall_x) & (X <= wall_x + wall_width)] += V_wall
 
-psi = gaussian_wave(X, Y, dx, dy)
+psi = gaussian_wave(X, Y, dx, dy, kx = 0.0, sigma_x=0.03, sigma_y=0.03)
 
 x0 = 0.35 #ces paramètres sont utilisés pour calculer la durée de la simulation, pas générer la fonction
 kx = 80.0
 v_particule = np.sin(kx*dx)/dx
-total_time = 3*(wall_x-x0)/v_particule
+total_time = 6*(wall_x-x0)/v_particule
 
-density_frames, times, norms = evolve_density(V, psi, dx, dy, total_time, substeps_per_frame = 8)
+density_frames, times, norms = evolve_density(V, psi, dx, dy, total_time, substeps_per_frame = 8, playback_duration = 25)
