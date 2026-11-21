@@ -77,7 +77,7 @@ def evolve_density(V, psi0, dx, dy, total_time, fps=30, playback_duration = 15, 
     density_frames[0,1:-1, 1:-1] = np.abs(psi)**2
     deltat = 0.0
 
-    maxtheorique = 2*np.max(density_frames[0].flatten())
+    maxtheorique = np.max(density_frames[0].flatten())
 
     #boucle temporelle
     for frame in range(1, n_frames):
@@ -117,17 +117,32 @@ def do_gamechecks():
 def render_simulation(frame, maxx):
     screen.fill((0, 0, 0))
     global V
+
+    couleurs_particule = [0,168,78]
+
     #générer les couleurs en fonction de la probabilité
-    a = frame.copy()
+    a = frame.copy()  # pour les densités endessous de maxx
     a[a>maxx] = maxx
-    R = np.zeros_like(a).astype(int)
-    G = (188*np.sqrt(a/maxx)).astype(int)
-    B = (128*np.sqrt(a/maxx)).astype(int)
+    R = (couleurs_particule[0]*np.sqrt(a/maxx)).astype(int)
+    G = (couleurs_particule[1]*np.sqrt(a/maxx)).astype(int)
+    B = (couleurs_particule[2]*np.sqrt(a/maxx)).astype(int)
+
+    extra = frame.copy() #Pour les densités qui dépassent maxx: aller jusqu'au blanc
+    extra -= maxx
+    extra[extra<0] = 0.0
+    seuil = 2*maxx
+    extra[extra>seuil] = seuil
+    R += ((255-couleurs_particule[0])*(extra/seuil)).astype(int)
+    G += ((255-couleurs_particule[1])*(extra/seuil)).astype(int)
+    B += ((200-couleurs_particule[2])*(extra/seuil)).astype(int)
 
     #ajouter le potentiel
     vmax = np.max(V.flatten())
-    B += (64*V/vmax).astype(int)
-    R += (16*V/vmax).astype(int)
+    B += (128*V/vmax).astype(int)
+    R += (32*V/vmax).astype(int)
+    B[B>255] = 255
+    R[R>255] = 255
+    G[G>255] = 255
 
     RGB = np.zeros((frame.shape[0], frame.shape[1], 3), dtype=np.uint8)
     RGB[:,:,0] = R
