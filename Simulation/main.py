@@ -20,6 +20,7 @@ min_topleft_ui_size = 0.2
 min_bottomright_ui_size = 0.2
 margin_around_sim = 0.02
 sim_pos = (0,0)
+min_scrolling_buttons = 3
 
 #initialisation des variables
 Lx = 1.0
@@ -33,20 +34,45 @@ V = np.zeros((N, N), dtype = np.float64)
 
 #Calcul de l'interface
 if display_width > display_height:
-    ui_direction = "Landscape"
+    orientation = "Landscape"
     simsize = (1-(2*margin_around_sim))*display_height
     sim_pos = (int((display_width-simsize)/2), int((display_height-simsize)/2))
+
     if simsize > (1-(min_topleft_ui_size+min_bottomright_ui_size+(2*margin_around_sim)))*display_width:
         simsize = (1-(min_topleft_ui_size+min_bottomright_ui_size+(2*margin_around_sim)))*display_width
         sim_pos = (int((min_topleft_ui_size + margin_around_sim)*display_width), int((display_height-simsize) / 2))
 
+    topleft_squaresize = sim_pos[0] - margin_around_sim*display_width*2 #taille maximale d'un carré dans un élément d'interface
+    bottomright_squaresize = display_width - (sim_pos[0] + simsize) - margin_around_sim*display_width*2
+    marginsize = margin_around_sim*display_width
 else:
-    ui_direction = "Portrait"
+    orientation = "Portrait"
     simsize = (1-(2*margin_around_sim))*display_width
     sim_pos = (int((display_width-simsize)/2), int((display_height-simsize)/2))
+
     if simsize > (1-(min_topleft_ui_size+min_bottomright_ui_size+(2*margin_around_sim)))*display_height:
         simsize = (1-(min_topleft_ui_size+min_bottomright_ui_size+(2*margin_around_sim)))*display_height
         sim_pos = (int((display_width-simsize)/2), int((min_topleft_ui_size + margin_around_sim)*display_height))
+
+    topleft_squaresize = sim_pos[1] - margin_around_sim * display_height*2  # taille maximale d'un carré dans un élément d'interface
+    bottomright_squaresize = display_height - (sim_pos[1] + simsize) - margin_around_sim * display_height*2
+    marginsize = margin_around_sim * display_height
+
+class button: #All types of buttons for the game
+    global orientation, simsize, display_height, display_width, screen, margin_around_sim, topleft_squaresize, bottomright_squaresize
+
+    def __init__(self, type, startpos, dim, order = 0):
+        self.type = type
+        self.startpos = startpos
+        self.dim = dim
+        self.order = order
+        print("hi")
+
+    def render(self):
+        texture = pygame.Surface(self.dim)
+        texture.fill((255,0,0))
+        screen.blit(texture, self.startpos)
+
 
 #génération d'une onde: x0 et y0 les coordonnées du pic gaussien, sigma_x et y les largeurs gaussiennes,
 #kx et ky les quantités de mouvement initiales, esayer de garder entre 0 et 160
@@ -177,14 +203,12 @@ def render_simulation(frame, maxx):
     RGB[:,:,2] = B
 
     surf = pygame.surfarray.make_surface(RGB)
-    bigsurf = pygame.transform.scale(surf, (simsize, simsize))
+    bigsurf = pygame.transform.smoothscale(surf, (simsize, simsize))
     screen.blit(bigsurf, sim_pos)
+    testbutton.render()
+    testbutton2.render()
     pygame.display.flip()
     pygame.display.update()
-
-def Pack4bytes(c1,c2,c3,c4) :
-    result = c1 << 24 | c2 << 16 | c3 << 8 | c4
-    return result
 
 def create_V(x, y):
     v = 50000*(1-x)
@@ -197,6 +221,12 @@ V = create_V(X, Y)
 wall_x = 0.8
 wall_width = 0.02
 V_wall = 29000
+
+
+if orientation == "Landscape": #Calcul à la création du bouton plutôt qu'au début au cas ou je rajoute beaucoup de boutons
+    tlbsize = min(topleft_squaresize, display_height*(1-(2*marginsize))/min_scrolling_buttons)
+else:
+    testbutton2 = button("67", (marginsize, display_height - marginsize - bottomright_squaresize),(bottomright_squaresize, bottomright_squaresize))
 
 V[(X >= wall_x) & (X <= wall_x + wall_width)] += V_wall
 
