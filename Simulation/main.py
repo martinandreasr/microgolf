@@ -7,9 +7,14 @@ from fonctions import *
 
 #Simulation adaptée de tutoriels par Mr. P Solver: https://www.youtube.com/watch?v=DF1SnjXZcbM https://www.youtube.com/watch?v=kVjg3jbM3Pw
 
+Portraittest = False
+
 #Initialisation de pygame
 pygame.display.init()
-screen = pygame.display.set_mode((0, 0), pygame.FULLSCREEN)
+if Portraittest:
+    screen = pygame.display.set_mode((400, 800))
+else:
+    screen = pygame.display.set_mode((0, 0), pygame.FULLSCREEN)
 display_width, display_height = pygame.display.get_surface().get_size()
 pygame.display.set_caption('Microgolf')
 clock = pygame.time.Clock()
@@ -31,6 +36,9 @@ dx = x[1] - x[0]
 dy = y[1] - y[0]
 X, Y = np.meshgrid(x, y, indexing = 'xy') #la forme de XY et de V déterminent la forme de la map
 V = np.zeros((N, N), dtype = np.float64)
+Simulating = False
+buttons = [] #Liste des boutons à l'écran
+potentiels = [] #Liste des objets de potentiel sur la carte
 
 #Calcul de l'interface
 if display_width > display_height:
@@ -61,18 +69,72 @@ else:
 class button: #All types of buttons for the game
     global orientation, simsize, display_height, display_width, screen, margin_around_sim, topleft_squaresize, bottomright_squaresize
 
-    def __init__(self, type, startpos, dim, order = 0):
+    def __init__(self, type, startpos, dim, action = "remove", order = 0):
         self.type = type
         self.startpos = startpos
         self.dim = dim
         self.order = order
-        print("hi")
+        self.action = action
 
     def render(self):
         texture = pygame.Surface(self.dim)
-        texture.fill((255,0,0))
+        texture.fill(self.type)
         screen.blit(texture, self.startpos)
 
+    def clickcheck(self, pos): #attention: modifier quand on rajoute le scrolling
+        if (pos[0] >= self.startpos[0]) and (pos[0] <= self.startpos[0] + self.dim[0]) and (pos[1] >= self.startpos[1]) and (pos[1] <= self.startpos[1] + self.dim[1]):
+            return True
+        else:
+            return False
+
+""" CLASSE DES POTENTIELS A PLACER ET DATA PAR TYPE
+wall:
+ - orientation
+ - width
+ - height
+ - value
+
+slope:
+ - orientation
+ - width
+ - height
+ - start value
+ - end value
+ 
+canal:
+ - orientation
+ - width
+ - height
+ - exterior value
+ - interior value
+"""
+class Potentiel:
+    global N, wall_x, wall_width, V_wall, X, Y
+    def __init__(self,type, data):
+        self.type = type
+        self.data = data
+        self.calculate_contribution()
+
+    def calculate_contribution(self):
+        wall_x = 0.8
+        wall_width = 0.02
+        V_wall = 29000
+
+        self.contribution = np.zeros((N, N), dtype = np.float64)
+        if self.type == "wall":
+            self.contribution[(X >= wall_x) & (X <= wall_x + wall_width)] += V_wall
+        if self.type == "slope":
+            self.contribution = self.slopefunc(X, Y)
+        if self.type == "canal":
+            self.contribution = self.canalfunc(X,Y)
+
+        self.contribution[self.contribution<0] = 0
+
+    def slopefunc(self,x,y):
+        return 50000*(1-x)
+
+    def canalfunc(self,x,y):
+        return 10000*np.abs(y-0.5)
 
 #génération d'une onde: x0 et y0 les coordonnées du pic gaussien, sigma_x et y les largeurs gaussiennes,
 #kx et ky les quantités de mouvement initiales, esayer de garder entre 0 et 160
@@ -129,47 +191,87 @@ async def evolve_density(V, psi0, dx, dy, total_time, fps=30, playback_duration 
 
     #boucle temporelle
     for frame in range(1, n_frames):
-        do_gamechecks()
-        bfr = time.time()
-        for h in range(substeps_per_frame):
+        if Simulating:
+            do_gamechecks()
+            bfr = time.time()
+            for h in range(substeps_per_frame):
 
-            #Demi-évolution sous le potentiel
-            psi *= potential_phase
+                #Demi-évolution sous le potentiel
+                psi *= potential_phase
 
-            #passage dans la base sinusoïdale
-            psi_k = transform.dstn(psi)
+                #passage dans la base sinusoïdale
+                psi_k = transform.dstn(psi)
 
-            #évolution cinétique
-            psi_k *= kinetic_phase
+                #évolution cinétique
+                psi_k *= kinetic_phase
 
-            #retour dans l'espace des positions
-            psi = transform.idstn(psi_k)
+                #retour dans l'espace des positions
+                psi = transform.idstn(psi_k)
 
-            #seconde demi-évolution sous le potentiel
-            psi *= potential_phase
+                #seconde demi-évolution sous le potentiel
+                psi *= potential_phase
 
-        density = np.abs(psi)**2
-        density_frames[frame,1:-1, 1:-1] = density
-        norms[frame] = np.sum(np.abs(psi) ** 2)*dx*dy
-        render_simulation(density_frames[frame], maxtheorique)
-        deltat += time.time()-bfr
-        clock.tick(30)
-        await asyncio.sleep(0)
+            density = np.abs(psi)**2
+            density_frames[frame,1:-1, 1:-1] = density
+            norms[frame] = np.sum(np.abs(psi) ** 2)*dx*dy
+            render_simulation(density_frames[frame], maxtheorique)
+            deltat += time.time()-bfr
+            clock.tick(30)
+            await asyncio.sleep(0)
 
     frametimings = np.linspace(0, total_time, n_frames)
-    print(deltat/n_frames)
     return density_frames, frametimings, norms
 
 def do_gamechecks():
+    global Simulating, potentiels
     for event in pygame.event.get():
         if event.type == pygame.QUIT:
             pygame.quit()
             exit()
+        if event.type == pygame.MOUSEBUTTONDOWN:
+            click = pygame.mouse.get_pos()
+            for i, btn in enumerate(buttons):
+                if btn.clickcheck(click):
+                    if btn.action == "remove":
+                        a = buttons.pop(i)
+                    if btn.action == "startsim":
+                        if Simulating:
+                            Simulating = False
+                        else:
+                            Simulating = True
+
+                    if not Simulating:
+                        if btn.action == "add wall":
+                            potin = False
+                            for i, pot in enumerate(potentiels):
+                                if pot.type == "wall":
+                                    potentiels.pop(i)
+                                    potin = True
+                            if not potin:
+                                potentiels.append(Potentiel("wall", 1))
+                            V = create_V()
+                        if btn.action == "add slope":
+                            potin = False
+                            for i, pot in enumerate(potentiels):
+                                if pot.type == "slope":
+                                    potentiels.pop(i)
+                                    potin = True
+                            if not potin:
+                                potentiels.append(Potentiel("slope", 1))
+                            V = create_V()
+                        if btn.action == "add canal":
+                            potin = False
+                            for i, pot in enumerate(potentiels):
+                                if pot.type == "canal":
+                                    potentiels.pop(i)
+                                    potin = True
+                            if not potin:
+                                potentiels.append(Potentiel("canal", 1))
+                            V = create_V()
 
 def render_simulation(frame, maxx):
     screen.fill((0, 0, 0))
     global V
-
     couleurs_particule = [0,168,78]
 
     #générer les couleurs en fonction de la probabilité
@@ -190,7 +292,7 @@ def render_simulation(frame, maxx):
 
     #ajouter le potentiel
     vflip = V.transpose()
-    vmax = np.max(V.flatten())
+    vmax = np.max(np.max(V.flatten()))
     B += (128*vflip/vmax).astype(int)
     R += (32*vflip/vmax).astype(int)
     B[B>255] = 255
@@ -205,37 +307,42 @@ def render_simulation(frame, maxx):
     surf = pygame.surfarray.make_surface(RGB)
     bigsurf = pygame.transform.smoothscale(surf, (simsize, simsize))
     screen.blit(bigsurf, sim_pos)
-    testbutton.render()
-    testbutton2.render()
+    for btn in buttons:
+        btn.render()
     pygame.display.flip()
     pygame.display.update()
 
-def create_V(x, y):
-    v = 50000*(1-x)
-    v[v<0] = 0
-    return v + 10000*np.abs(y-0.5)
+def create_V():
+    global potentiels, N
+    vsum = np.zeros((N, N), dtype = np.float64)
+    for pot in potentiels:
+        vsum += pot.contribution
+    return vsum
 
 #test avec un mur vertical
 V.fill(0)
-V = create_V(X, Y)
-wall_x = 0.8
-wall_width = 0.02
-V_wall = 29000
+V = create_V()
 
-
+btnactionlist = ["add wall", "add slope", "add canal"]
+brbsize = round(bottomright_squaresize + 2 * marginsize)
 if orientation == "Landscape": #Calcul à la création du bouton plutôt qu'au début au cas ou je rajoute beaucoup de boutons
-    tlbsize = min(topleft_squaresize, display_height*(1-(2*marginsize))/min_scrolling_buttons)
+    tlbsize = round(min(topleft_squaresize + 2 * marginsize, (display_height / min_scrolling_buttons)))
+    for i in range(3):
+        buttons.append(button((255, 90*i, 0), (sim_pos[0]-marginsize-tlbsize, i*tlbsize), (tlbsize, tlbsize), action=btnactionlist[i]))
+    buttons.append(button((0,255,0), (sim_pos[0]+marginsize+simsize, display_height/2-brbsize/8), (brbsize/2, brbsize/4), "startsim"))
 else:
-    testbutton2 = button("67", (marginsize, display_height - marginsize - bottomright_squaresize),(bottomright_squaresize, bottomright_squaresize))
+    tlbsize = round(min(topleft_squaresize + 2 * marginsize, (display_width / min_scrolling_buttons)))
+    for i in range(3):
+        buttons.append(button((255, 90*i, 0), (i*tlbsize, sim_pos[1]-marginsize-tlbsize), (tlbsize, tlbsize), action=btnactionlist[i]))
+    buttons.append(button((0,255,0), (display_width/2-brbsize/4,sim_pos[1]+marginsize+simsize), (brbsize/2, brbsize/4), "startsim"))
 
-V[(X >= wall_x) & (X <= wall_x + wall_width)] += V_wall
 
 psi = gaussian_wave(X, Y, dx, dy, kx = 0.0, sigma_x=0.03, sigma_y=0.03, x0 = 0.15)
 
 x0 = 0.35 #ces paramètres sont utilisés pour calculer la durée de la simulation, pas générer la fonction
 kx = 80.0
 v_particule = np.sin(kx*dx)/dx
-total_time = 6*(wall_x-x0)/v_particule
+total_time = 6*(1-x0)/v_particule
 
 #initialisation des transformées de Fourier,
 "Modifier en cas de changement de la taille de l'environnement pendant le jeu!!!!!"
@@ -244,10 +351,16 @@ psi = np.array(psi, dtype=np.complex128, copy=True)
 transform = DST2Numpy(psi.shape)
 
 async def main():
+    global V
     while True:
-
-        density_frames, times, norms = await evolve_density(V, psi, dx, dy, total_time, substeps_per_frame = 1, playback_duration = 25)
-
+        if Simulating:
+            density_frames, times, norms = await evolve_density(V, psi, dx, dy, total_time, substeps_per_frame = 1, playback_duration = 25)
+        else:
+            V = create_V()
+            bigpsi = np.zeros((psi.shape[0]+2, psi.shape[1]+2))
+            bigpsi[1:-1, 1:-1]=np.abs(psi)**2
+            render_simulation(bigpsi, np.max(bigpsi.flatten()))
+            do_gamechecks()
         await asyncio.sleep(0)
 
 asyncio.run(main())
