@@ -7,7 +7,7 @@ from fonctions import *
 
 #Simulation adaptée de tutoriels par Mr. P Solver: https://www.youtube.com/watch?v=DF1SnjXZcbM https://www.youtube.com/watch?v=kVjg3jbM3Pw
 
-Portraittest = False
+Portraittest = True
 
 #Initialisation de pygame
 pygame.display.init()
@@ -34,6 +34,7 @@ x = np.linspace(0, Lx, N)
 y = np.linspace(0, Ly, N)
 dx = x[1] - x[0]
 dy = y[1] - y[0]
+particle_mass = 8
 X, Y = np.meshgrid(x, y, indexing = 'xy') #la forme de XY et de V déterminent la forme de la map
 V = np.zeros((N, N), dtype = np.float64)
 Simulating = False
@@ -138,8 +139,7 @@ class Potentiel:
 
 #génération d'une onde: x0 et y0 les coordonnées du pic gaussien, sigma_x et y les largeurs gaussiennes,
 #kx et ky les quantités de mouvement initiales, esayer de garder entre 0 et 160
-#renommer en gaussian wave je pense
-def gaussian_wave(X, Y, dx, dy, x0 = 0.35, y0 = 0.5, sigma_x = 0.07, sigma_y = 0.1, kx = 80.0, ky = 0.0):
+def gaussian_wave(X, Y, dx, dy, x0 = 0.35, y0 = 0.5, sigma_x = 0.1, sigma_y = 0.1, kx = 80.0, ky = 0.0):
 
     psi = (np.exp(-(X - x0)**2 / (4 * sigma_x**2)-(Y - y0)**2 / (4 * sigma_y**2)) *
            np.exp(1j * (kx * (X - x0) + ky * (Y - y0))))
@@ -156,6 +156,7 @@ async def evolve_density(V, psi0, dx, dy, total_time, fps=30, playback_duration 
     n_frames = int(fps*playback_duration)
     frame_dt = total_time/(n_frames-1)
     dt = frame_dt/substeps_per_frame
+    global particle_mass
 
     #vérifier:
     if psi0.shape != (ny, nx):
@@ -170,9 +171,14 @@ async def evolve_density(V, psi0, dx, dy, total_time, fps=30, playback_duration 
     # Valeurs propres de l'Énergie cinétique
     px = np.arange(1, nx+1)
     py = np.arange(1, ny+1)
-    Tx = 2*np.sin(np.pi*px/(2*(Nx-1)))**2/dx**2
-    Ty = 2*np.sin(np.pi*py/(2*(Ny-1)))**2/dy**2
-    T_eigenvalues = Ty[:,None] + Tx[None,:]
+
+    Lx = (Nx-1)*dx
+    Ly = (Ny-1)*dy
+
+    Tx = (np.pi*px/Lx)**2/2
+    Ty = (np.pi*py/Ly)**2/2
+
+    T_eigenvalues = (Ty[:,None] + Tx[None,:])/particle_mass
 
     potential_phase = np.exp(-0.5j*V_int*dt) #phases à appliquer
     kinetic_phase = np.exp(-1j*T_eigenvalues*dt)
@@ -337,12 +343,12 @@ else:
     buttons.append(button((0,255,0), (display_width/2-brbsize/4,sim_pos[1]+marginsize+simsize), (brbsize/2, brbsize/4), "startsim"))
 
 
-psi = gaussian_wave(X, Y, dx, dy, kx = 0.0, sigma_x=0.03, sigma_y=0.03, x0 = 0.15)
+psi = gaussian_wave(X, Y, dx, dy, kx = 80, sigma_x=0.03, sigma_y=0.03, x0 = 0.15)
 
 x0 = 0.35 #ces paramètres sont utilisés pour calculer la durée de la simulation, pas générer la fonction
 kx = 80.0
 v_particule = np.sin(kx*dx)/dx
-total_time = 6*(1-x0)/v_particule
+total_time = 2*(1-x0)*np.sqrt(particle_mass)/(v_particule)
 
 #initialisation des transformées de Fourier,
 "Modifier en cas de changement de la taille de l'environnement pendant le jeu!!!!!"
@@ -354,7 +360,7 @@ async def main():
     global V
     while True:
         if Simulating:
-            density_frames, times, norms = await evolve_density(V, psi, dx, dy, total_time, substeps_per_frame = 1, playback_duration = 25)
+            density_frames, times, norms = await evolve_density(V, psi, dx, dy, total_time, substeps_per_frame = 1, playback_duration = 15)
         else:
             V = create_V()
             bigpsi = np.zeros((psi.shape[0]+2, psi.shape[1]+2))
@@ -373,6 +379,3 @@ asyncio.run(main())
 
 #Compiler en ZIP:
 #pygbag --ume_block 0 --archive Simulation\main.py
-
-#Lancer le tunnel:
-# tailscale funnel 8000
