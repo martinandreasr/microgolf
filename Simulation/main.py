@@ -20,7 +20,7 @@ pygame.display.set_caption('Microgolf')
 clock = pygame.time.Clock()
 
 #Paramètres internes du jeu
-N = 256 #résolution de la simulation
+N = 257 #résolution de la simulation
 min_topleft_ui_size = 0.2
 min_bottomright_ui_size = 0.2
 margin_around_sim = 0.02
@@ -41,10 +41,13 @@ Simulating = False
 buttons = [] #Liste des boutons à l'écran
 potentiels = [] #Liste des objets de potentiel sur la carte
 
-Vtypes = ["wall", "slope", "canal"]
-Vdefaults = {"wall":[(0.8, 0.5), {"orientation":0, "width":0.04, "height":1.7, "value":150000}],
+Vtypes = ["wall", "slope", "canal", "coswall"]
+Vdefaults = {"wall":[(0.5, 0.5), {"orientation":0, "width":0.02, "height":0.5, "value":10378}],
+#Attention: les murs de potentiels identiques modulo 2pi/deltaT ont un effet identique sur la particule.
+#Explorer un mur progressif avec 1-cos(pi u)/2 de chaque côté
              "slope":[(0.5, 0.5), {"orientation":0, "width":1, "height":1, "start value":50000, "end value":0}],
-             "canal":[(0.5, 0.5), {"orientation":0, "width":1, "height":1, "exterior value":10000, "interior value":0}]}
+             "canal":[(0.5, 0.5), {"orientation":0, "width":1, "height":1, "exterior value":5000, "interior value":0}],
+             "coswall":[(0.5, 0.5), {"orientation":0, "width":0.03, "height":0.5, "value":10378}]}
 
 #Calcul de l'interface
 if display_width > display_height:
@@ -94,7 +97,7 @@ class button: #All types of buttons for the game
             return False
 
 """ CLASSE DES POTENTIELS A PLACER ET DATA PAR TYPE 
-wall:
+wall/coswall:
  - orientation
  - width
  - height
@@ -135,6 +138,14 @@ class Potentiel:
             self.contribution = self.slopefunc(X,Y)
         if self.type == "canal":
             self.contribution = self.canalfunc(X,Y)
+        if self.type == "coswall":
+            X0, Y0 = rotate(X, Y, self.center[0], self.center[1], np.conj(self.jangle))
+            self.contribution += self.triglissage(N, X0, Y0, self.center[0] - self.data['width'] / 2, self.center[0],
+                                                  self.center[1] - self.data["height"] / 2,
+                                                  self.center[1] + self.data["height"] / 2, 0, self.data['value'])
+            self.contribution += self.triglissage(N, X0, Y0, self.center[0], self.center[0] + self.data['width']/2,
+                                                  self.center[1] - self.data["height"] / 2,
+                                                  self.center[1] + self.data["height"] / 2, self.data["value"], 0)
 
         self.contribution[self.contribution<0] = 0
 
@@ -163,6 +174,16 @@ class Potentiel:
         val = (self.data["exterior value"] - self.data["interior value"])*((Y0-self.center[1])/(self.data['height']/2))**2 + self.data['interior value']
         val[x_condition | y_condition] = 0
         return val
+
+    def triglissage(self, N, X0, Y0, startx, endx, topy, bottomy, startv, endv):
+        val = np.zeros((N, N), dtype=np.float64)
+        border_condition = (X0 <= startx) | (X0 > endx) | (Y0 < topy) | (Y0 > bottomy)
+        val += ((1-np.cos(np.pi*((X0-startx)/(endx - startx))))/2)*(endv - startv) + startv
+        val[border_condition] = 0
+        return val
+
+class slider:
+    def __init__(self, name, pos, dimensions):
 
 def rotate(x, y, cx, cy, jangle = 1, degangle = "not"):
     if not degangle == "not":
@@ -256,7 +277,7 @@ async def evolve_density(V, psi0, dx, dy, total_time, fps=30, playback_duration 
             norms[frame] = np.sum(np.abs(psi) ** 2)*dx*dy
             render_simulation(full, maxtheorique)
             deltat += time.time()-bfr
-            clock.tick(30)
+            clock.tick(fps)
             await asyncio.sleep(0)
 
     frametimings = np.linspace(0, total_time, n_frames)
@@ -346,7 +367,7 @@ def create_V():
 V.fill(0)
 V = create_V()
 
-btnactionlist = ["add wall", "add slope", "add canal"]
+btnactionlist = ["add wall", "add slope", "add coswall"]
 brbsize = round(bottomright_squaresize + 2 * marginsize)
 if orientation == "Landscape": #Calcul à la création du bouton plutôt qu'au début au cas ou je rajoute beaucoup de boutons
     tlbsize = round(min(topleft_squaresize + 2 * marginsize, (display_height / min_scrolling_buttons)))
