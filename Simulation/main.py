@@ -7,7 +7,7 @@ from fonctions import *
 
 #Simulation adaptée de tutoriels par Mr. P Solver: https://www.youtube.com/watch?v=DF1SnjXZcbM https://www.youtube.com/watch?v=kVjg3jbM3Pw
 
-Portraittest = True
+Portraittest = False
 
 #Initialisation de pygame
 pygame.display.init()
@@ -40,6 +40,11 @@ V = np.zeros((N, N), dtype = np.float64)
 Simulating = False
 buttons = [] #Liste des boutons à l'écran
 potentiels = [] #Liste des objets de potentiel sur la carte
+
+Vtypes = ["wall", "slope", "canal"]
+Vdefaults = {"wall":[(0.8, 0.5), {"orientation":0, "width":0.04, "height":1.7, "value":150000}],
+             "slope":[(0.5, 0.5), {"orientation":0, "width":1, "height":1, "start value":50000, "end value":0}],
+             "canal":[(0.5, 0.5), {"orientation":0, "width":1, "height":1, "exterior value":10000, "interior value":0}]}
 
 #Calcul de l'interface
 if display_width > display_height:
@@ -88,7 +93,7 @@ class button: #All types of buttons for the game
         else:
             return False
 
-""" CLASSE DES POTENTIELS A PLACER ET DATA PAR TYPE
+""" CLASSE DES POTENTIELS A PLACER ET DATA PAR TYPE 
 wall:
  - orientation
  - width
@@ -108,37 +113,67 @@ canal:
  - height
  - exterior value
  - interior value
-"""
+""" #Ajouter: tunnel (deux barrières),  lentille
+
 class Potentiel:
     global N, wall_x, wall_width, V_wall, X, Y
-    def __init__(self,type, data):
+    def __init__(self,type, centerpos, data):
         self.type = type
         self.data = data
+        self.center = centerpos
         self.calculate_contribution()
 
-    def calculate_contribution(self):
-        wall_x = 0.8
-        wall_width = 0.02
-        V_wall = 29000
+    def update_jangle(self):
+        self.jangle = np.cos(np.radians(self.data["orientation"])) + 1j * np.sin(np.radians(self.data["orientation"]))
 
+    def calculate_contribution(self):
+        self.update_jangle()
         self.contribution = np.zeros((N, N), dtype = np.float64)
         if self.type == "wall":
-            self.contribution[(X >= wall_x) & (X <= wall_x + wall_width)] += V_wall
+            self.contribution = self.wallfunc(X,Y)
         if self.type == "slope":
-            self.contribution = self.slopefunc(X, Y)
+            self.contribution = self.slopefunc(X,Y)
         if self.type == "canal":
             self.contribution = self.canalfunc(X,Y)
 
         self.contribution[self.contribution<0] = 0
 
-    def slopefunc(self,x,y):
-        return 50000*(1-x)
+    def wallfunc(self,X0,Y0):
+        val = np.zeros((N, N), dtype = np.float64)
+        X0, Y0 = rotate(X0, Y0, self.center[0], self.center[1], np.conj(self.jangle))
+        x_condition = (X0 >= self.center[0] - self.data["width"]/2) & (X0 <= self.center[0]+self.data["width"]/2)
+        y_condition = (Y0 >= self.center[1] - self.data["height"]/2) & (Y0 <= self.center[1]+self.data["height"]/2)
+        val[x_condition & y_condition] = self.data["value"]
+        return val
 
-    def canalfunc(self,x,y):
-        return 10000*np.abs(y-0.5)
+    def slopefunc(self,X0,Y0):
+        val = np.zeros((N, N), dtype=np.float64)
+        X0, Y0 = rotate(X0, Y0, self.center[0], self.center[1], np.conj(self.jangle))
+        x_condition = (X0 < self.center[0] - self.data["width"]/2) | (X0 > self.center[0]+self.data["width"]/2)
+        y_condition = (Y0 < self.center[1] - self.data["height"]/2) | (Y0 > self.center[1]+self.data["height"]/2)
+        val = self.data['end value']*((X0-(self.center[0] - self.data["width"]/2))/self.data['width']) + self.data['start value']*((-X0+(self.center[0] + self.data["width"]/2))/self.data['width'])
+        val[x_condition | y_condition] = 0
+        return val
+
+    def canalfunc(self,X0,Y0):
+        val = np.zeros((N, N), dtype=np.float64)
+        X0, Y0 = rotate(X0, Y0, self.center[0], self.center[1], np.conj(self.jangle))
+        x_condition = (X0 < self.center[0] - self.data["width"] / 2) | (X0 > self.center[0] + self.data["width"] / 2)
+        y_condition = (Y0 < self.center[1] - self.data["height"] / 2) | (Y0 > self.center[1] + self.data["height"] / 2)
+        val = (self.data["exterior value"] - self.data["interior value"])*((Y0-self.center[1])/(self.data['height']/2))**2 + self.data['interior value']
+        val[x_condition | y_condition] = 0
+        return val
+
+def rotate(x, y, cx, cy, jangle = 1, degangle = "not"):
+    if not degangle == "not":
+        jangle = np.cos(np.radians(degangle)) + 1j * np.sin(np.radians(degangle))
+    x = x - cx
+    y = y - cy
+    jpos = x + 1j*y
+    jpos = jpos*jangle
+    return jpos.real+cx, jpos.imag+cy
 
 #génération d'une onde: x0 et y0 les coordonnées du pic gaussien, sigma_x et y les largeurs gaussiennes,
-#kx et ky les quantités de mouvement initiales, esayer de garder entre 0 et 160
 def gaussian_wave(X, Y, dx, dy, x0 = 0.35, y0 = 0.5, sigma_x = 0.1, sigma_y = 0.1, kx = 80.0, ky = 0.0):
 
     psi = (np.exp(-(X - x0)**2 / (4 * sigma_x**2)-(Y - y0)**2 / (4 * sigma_y**2)) *
@@ -183,17 +218,15 @@ async def evolve_density(V, psi0, dx, dy, total_time, fps=30, playback_duration 
     potential_phase = np.exp(-0.5j*V_int*dt) #phases à appliquer
     kinetic_phase = np.exp(-1j*T_eigenvalues*dt)
 
-    #initialisation du tableau de densités
-    density_frames = np.zeros((n_frames, Ny, Nx), dtype = np.float32)
-
     psi = np.array(psi0, dtype = np.complex128, copy = True)
     norms = np.zeros(n_frames) # vérifier la norme
 
     norms[0] = np.sum(np.abs(psi) ** 2)*dx*dy
-    density_frames[0,1:-1, 1:-1] = np.abs(psi)**2
+    full = np.zeros((Ny, Nx), dtype = np.float32)
+    full[1:-1, 1:-1] = np.abs(psi)**2
     deltat = 0.0
 
-    maxtheorique = np.max(density_frames[0].flatten())
+    maxtheorique = np.max(full.flatten())
 
     #boucle temporelle
     for frame in range(1, n_frames):
@@ -218,15 +251,16 @@ async def evolve_density(V, psi0, dx, dy, total_time, fps=30, playback_duration 
                 psi *= potential_phase
 
             density = np.abs(psi)**2
-            density_frames[frame,1:-1, 1:-1] = density
+            full = np.zeros((Ny, Nx), dtype = np.float32)
+            full[1:-1, 1:-1] = density
             norms[frame] = np.sum(np.abs(psi) ** 2)*dx*dy
-            render_simulation(density_frames[frame], maxtheorique)
+            render_simulation(full, maxtheorique)
             deltat += time.time()-bfr
             clock.tick(30)
             await asyncio.sleep(0)
 
     frametimings = np.linspace(0, total_time, n_frames)
-    return density_frames, frametimings, norms
+    return frametimings, norms
 
 def do_gamechecks():
     global Simulating, potentiels
@@ -246,34 +280,17 @@ def do_gamechecks():
                         else:
                             Simulating = True
 
-                    if not Simulating:
-                        if btn.action == "add wall":
-                            potin = False
-                            for i, pot in enumerate(potentiels):
-                                if pot.type == "wall":
-                                    potentiels.pop(i)
-                                    potin = True
-                            if not potin:
-                                potentiels.append(Potentiel("wall", 1))
-                            V = create_V()
-                        if btn.action == "add slope":
-                            potin = False
-                            for i, pot in enumerate(potentiels):
-                                if pot.type == "slope":
-                                    potentiels.pop(i)
-                                    potin = True
-                            if not potin:
-                                potentiels.append(Potentiel("slope", 1))
-                            V = create_V()
-                        if btn.action == "add canal":
-                            potin = False
-                            for i, pot in enumerate(potentiels):
-                                if pot.type == "canal":
-                                    potentiels.pop(i)
-                                    potin = True
-                            if not potin:
-                                potentiels.append(Potentiel("canal", 1))
-                            V = create_V()
+                    if not Simulating: #ajout des potentiels
+                        for vname in Vtypes:
+                            if btn.action == "add "+vname:
+                                potin = False
+                                for pot in potentiels:
+                                    if pot.type == vname:
+                                        potentiels.remove(pot)
+                                        potin = True
+                                if not potin:
+                                    potentiels.append(Potentiel(vname, Vdefaults[vname][0], Vdefaults[vname][1]))
+                                V = create_V()
 
 def render_simulation(frame, maxx):
     screen.fill((0, 0, 0))
@@ -298,7 +315,7 @@ def render_simulation(frame, maxx):
 
     #ajouter le potentiel
     vflip = V.transpose()
-    vmax = np.max(np.max(V.flatten()))
+    vmax = np.max((np.max(V.flatten()), 1))
     B += (128*vflip/vmax).astype(int)
     R += (32*vflip/vmax).astype(int)
     B[B>255] = 255
@@ -343,12 +360,9 @@ else:
     buttons.append(button((0,255,0), (display_width/2-brbsize/4,sim_pos[1]+marginsize+simsize), (brbsize/2, brbsize/4), "startsim"))
 
 
-psi = gaussian_wave(X, Y, dx, dy, kx = 80, sigma_x=0.03, sigma_y=0.03, x0 = 0.15)
+psi = gaussian_wave(X, Y, dx, dy, kx = 0, sigma_x=0.03, sigma_y=0.03, x0 = 0.15)
 
-x0 = 0.35 #ces paramètres sont utilisés pour calculer la durée de la simulation, pas générer la fonction
-kx = 80.0
-v_particule = np.sin(kx*dx)/dx
-total_time = 2*(1-x0)*np.sqrt(particle_mass)/(v_particule)
+total_time = 0.05 #valeur arbitraire
 
 #initialisation des transformées de Fourier,
 "Modifier en cas de changement de la taille de l'environnement pendant le jeu!!!!!"
@@ -360,7 +374,7 @@ async def main():
     global V
     while True:
         if Simulating:
-            density_frames, times, norms = await evolve_density(V, psi, dx, dy, total_time, substeps_per_frame = 1, playback_duration = 15)
+            times, norms = await evolve_density(V, psi, dx, dy, total_time, substeps_per_frame = 1, playback_duration = 15)
         else:
             V = create_V()
             bigpsi = np.zeros((psi.shape[0]+2, psi.shape[1]+2))
